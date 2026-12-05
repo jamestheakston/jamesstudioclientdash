@@ -92,6 +92,29 @@
             }
         }
 
+        // Check user role from Supabase Auth metadata
+        async function checkUserRole(user) {
+            try {
+                // Get user metadata from Supabase Auth
+                const { data: { user: userData }, error } = await SupabaseClient.auth.getUser();
+
+                if (error) throw error;
+
+                // Check if user has role metadata and if it's 'client'
+                const userRole = userData?.user_metadata?.role;
+
+                if (userRole !== 'client') {
+                    console.error('User does not have client role:', userRole);
+                    return false;
+                }
+
+                return true;
+            } catch (error) {
+                console.error('Error checking user role:', error);
+                return false;
+            }
+        }
+
 
 
         // Parse URL parameters
@@ -253,11 +276,25 @@
         // Check for existing session on page load
         async function checkSession() {
             const userLoggedIn = localStorage.getItem('userLoggedIn');
-            
+
             if (SupabaseClient) {
                 const { data: { session } } = await SupabaseClient.auth.getSession();
                 if (session) {
                     currentUser = session.user;
+
+                    // Check user role before granting access
+                    const hasClientRole = await checkUserRole(currentUser);
+
+                    if (!hasClientRole) {
+                        // User doesn't have client role, sign them out and redirect
+                        await SupabaseClient.auth.signOut();
+                        localStorage.removeItem('userEmail');
+                        localStorage.removeItem('userLoggedIn');
+                        alert("You don't have permission to access the client portal");
+                        window.location.href = 'index.html'; // Redirect to home page
+                        return;
+                    }
+
                     loadProjects();
                 } else if (!userLoggedIn) {
                     window.location.href = 'login.html';
@@ -271,9 +308,23 @@
 
         // Listen for auth state changes
         if (SupabaseClient) {
-            SupabaseClient.auth.onAuthStateChange((event, session) => {
+            SupabaseClient.auth.onAuthStateChange(async (event, session) => {
                 if (event === 'SIGNED_IN' && session) {
                     currentUser = session.user;
+
+                    // Check user role on sign in
+                    const hasClientRole = await checkUserRole(currentUser);
+
+                    if (!hasClientRole) {
+                        // User doesn't have client role, sign them out
+                        await SupabaseClient.auth.signOut();
+                        localStorage.removeItem('userEmail');
+                        localStorage.removeItem('userLoggedIn');
+                        alert("You don't have permission to access the client portal");
+                        window.location.href = 'index.html'; // Redirect to home page
+                        return;
+                    }
+
                     localStorage.setItem('userEmail', currentUser.email);
                     localStorage.setItem('userLoggedIn', 'true');
                 } else if (event === 'SIGNED_OUT') {

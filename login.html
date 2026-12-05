@@ -148,20 +148,65 @@
             }
         }
 
+        // Check user role from Supabase Auth metadata
+        async function checkUserRole(user) {
+            try {
+                // Get user metadata from Supabase Auth
+                const { data: { user: userData }, error } = await SupabaseClient.auth.getUser();
+
+                if (error) throw error;
+
+                // Check if user has role metadata and if it's 'client'
+                const userRole = userData?.user_metadata?.role;
+
+                if (userRole !== 'client') {
+                    console.error('User does not have client role:', userRole);
+                    return false;
+                }
+
+                return true;
+            } catch (error) {
+                console.error('Error checking user role:', error);
+                return false;
+            }
+        }
+
         // Check for existing session on page load
         async function checkSession() {
             // Check localStorage first for immediate redirect
             if (localStorage.getItem('userLoggedIn') === 'true') {
-                window.location.href = 'index.html';
+                // Also check Supabase session and role
+                if (SupabaseClient) {
+                    const { data: { session } } = await SupabaseClient.auth.getSession();
+                    if (session) {
+                        // Check user role before redirecting
+                        const hasClientRole = await checkUserRole(session.user);
+                        if (hasClientRole) {
+                            window.location.href = 'index.html';
+                        } else {
+                            // User doesn't have client role, sign them out
+                            await SupabaseClient.auth.signOut();
+                            localStorage.removeItem('userEmail');
+                            localStorage.removeItem('userLoggedIn');
+                        }
+                    }
+                }
                 return;
             }
-            
+
             // Also check Supabase session
             if (SupabaseClient) {
                 const { data: { session } } = await SupabaseClient.auth.getSession();
                 if (session) {
-                    // User is already logged in, redirect to dashboard
-                    window.location.href = 'index.html';
+                    // Check user role before redirecting
+                    const hasClientRole = await checkUserRole(session.user);
+                    if (hasClientRole) {
+                        // User is already logged in, redirect to dashboard
+                        window.location.href = 'index.html';
+                    } else {
+                        // User doesn't have client role, sign them out
+                        await SupabaseClient.auth.signOut();
+                    }
                 }
             }
         }
@@ -185,22 +230,33 @@
             e.preventDefault();
             const email = document.getElementById('email').value;
             const password = document.getElementById('password').value;
-            
+
             if (SupabaseClient) {
                 try {
                     const { data, error } = await SupabaseClient.auth.signInWithPassword({
                         email: email,
                         password: password
                     });
-                    
+
                     if (error) throw error;
-                    
+
                     currentUser = data.user;
-                    
+
+                    // Check user role before granting access
+                    const hasClientRole = await checkUserRole(currentUser);
+
+                    if (!hasClientRole) {
+                        // User doesn't have client role, sign them out and show error
+                        await SupabaseClient.auth.signOut();
+                        alert("You don't have permission to access the client portal");
+                        window.location.href = 'index.html'; // Redirect to home page
+                        return;
+                    }
+
                     // Store session info for the main app
                     localStorage.setItem('userEmail', email);
                     localStorage.setItem('userLoggedIn', 'true');
-                    
+
                     // Redirect to dashboard
                     window.location.href = 'index.html';
                 } catch (error) {
